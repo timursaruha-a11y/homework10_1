@@ -4,14 +4,13 @@ from typing import Any, Dict, Iterator, List
 def filter_by_currency(
     transactions: List[Dict[str, Any]], currency: str
 ) -> Iterator[Dict[str, Any]]:
-    """Фильтрует транзакции по заданной валюте (поддерживает JSON, CSV и XLSX)."""
+    """Возвращает итератор транзакций с заданной валютой (поддерживает JSON и CSV/XLSX)."""
     for transaction in transactions:
-        # Вариант 1: структура из JSON
-        if "operationAmount" in transaction and isinstance(
-            transaction["operationAmount"], dict
-        ):
-            code = transaction["operationAmount"].get("currency", {}).get("code")
-        # Вариант 2: структура из CSV / XLSX
+        # Структура JSON
+        op_amount = transaction.get("operationAmount")
+        if isinstance(op_amount, dict):
+            code = op_amount.get("currency", {}).get("code")
+        # Структура CSV / XLSX
         else:
             code = transaction.get("currency_code")
 
