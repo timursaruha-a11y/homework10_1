@@ -1,5 +1,5 @@
 import os
-from data import read_csv_transactions, read_excel_transactions  # укажите ваши имена функций чтения CSV/XLSX
+from src.utils import read_csv_transactions, read_excel_transactions
 from src.generators import filter_by_currency
 from src.processing import filter_by_state, sort_by_date
 from src.processing import process_bank_search

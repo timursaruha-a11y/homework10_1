@@ -96,3 +96,15 @@ def read_transactions_excel(file_path: str | Path) -> list[dict]:
     except Exception as e:
         logger.error(f"Ошибка при чтении Excel файла {path}: {e}")
         return []
+# Совместимые имена для консольного приложения и старых заданий.
+def read_csv_transactions(file_path: str | Path) -> list[dict]:
+    return read_transactions_csv(file_path)
+
+
+def read_excel_transactions(file_path: str | Path) -> list[dict]:
+    return read_transactions_excel(file_path)
+
+
+def get_transactions(file_path: str | Path) -> list[dict]:
+    """Совместимый псевдоним чтения JSON-транзакций."""
+    return zip_transactions_from_json(file_path)
