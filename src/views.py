@@ -1,198 +1,150 @@
+"""Формирование JSON-данных для веб-страниц."""
 import json
 import logging
 from datetime import datetime
+from pathlib import Path
+
 import pandas as pd
 import requests
+
+from src.data_loader import normalize_transactions_df
 
 logger = logging.getLogger(__name__)
 
 
 def get_greeting(dt: datetime) -> str:
-    """Возвращает приветствие в зависимости от времени суток."""
-    hour = dt.hour
-    if 6 <= hour < 12:
+    if 6 <= dt.hour < 12:
         return "Доброе утро"
-    elif 12 <= hour < 18:
+    if 12 <= dt.hour < 18:
         return "Добрый день"
-    elif 18 <= hour < 23:
+    if 18 <= dt.hour < 23:
         return "Добрый вечер"
-    else:
-        return "Доброй ночи"
+    return "Доброй ночи"
 
 
 def load_user_settings() -> dict:
-    """Загружает пользовательские настройки валют и акций."""
+    path = Path("user_settings.json")
     try:
-        with open("user_settings.json", "r", encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        logger.error("Файл user_settings.json не найден")
-        return {"user_currencies": ["USD", "EUR"], "user_stocks": ["AAPL", "AMZN"]}
+        with path.open(encoding="utf-8") as file:
+            return json.load(file)
+    except (FileNotFoundError, json.JSONDecodeError):
+        logger.warning("Настройки не найдены или содержат некорректный JSON")
+        return {"user_currencies": [], "user_stocks": []}
 
 
 def get_currency_rates(currencies: list) -> list:
-    """Получает курсы валют через бесплатное стороннее API (например, ExchangeRate-API)."""
-    rates = []
+    """Получает курсы валют; при ошибке возвращает пустой список, не подставляя фиктивные цены."""
+    if not currencies:
+        return []
     try:
-        # Пример использования бесплатного API без ключа (или замените на свой сервис)
-        response = requests.get("https://er-api.com", timeout=5)
-        if response.status_code == 200:
-            data = response.json().get("rates", {})
-            for cur in currencies:
-                if cur in data and data[cur] > 0:
-                    # Переводим из "сколько валюты в 1 рубле" в "сколько рублей в 1 валюте"
-                    rates.append({"currency": cur, "rate": round(1 / data[cur], 2)})
-        else:
-            raise requests.RequestException
-    except Exception as e:
-        logger.error(f"Ошибка при получении курсов валют: {e}")
-        # Заглушка на случай падения API по критериям (float > 0)
-        rates = [{"currency": cur, "rate": 75.0} for cur in currencies]
-    return rates
+        response = requests.get("https://open.er-api.com/v6/latest/RUB", timeout=5)
+        response.raise_for_status()
+        rates = response.json().get("rates", {})
+        return [
+            {"currency": code, "rate": round(1 / rates[code], 4)}
+            for code in currencies if rates.get(code)
+        ]
+    except (requests.RequestException, ValueError, TypeError, ZeroDivisionError) as error:
+        logger.warning("Не удалось получить курсы валют: %s", error)
+        return []
 
 
 def get_stock_prices(stocks: list) -> list:
-    """Получает цены акций. На практике можно использовать yfinance или Alpha Vantage."""
-    prices = []
-    try:
-        # Для демонстрации и отказоустойчивости делаем запрос или подставляем фиктивные данные при ошибке
-        for stock in stocks:
-            # Замените на реальный эндпоинт при необходимости
-            prices.append({"stock": stock, "price": 150.00})
-    except Exception as e:
-        logger.error(f"Ошибка при получении стоимости акций: {e}")
-        prices = [{"stock": s, "price": 100.0} for s in stocks]
-    return prices
+    """Возвращает пустой список, пока источник котировок акций не настроен."""
+    if stocks:
+        logger.info("Источник котировок акций не настроен")
+    return []
+
+
+def _prepare(data: pd.DataFrame) -> pd.DataFrame:
+    return normalize_transactions_df(data)
 
 
 def main_page(date_str: str, df_operations: pd.DataFrame) -> str:
-    """Генерирует JSON-ответ для Главной страницы."""
+    """Генерирует JSON для главной страницы на основе операций с начала месяца."""
     dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
-    start_date = dt.replace(day=1, hour=0, minute=0, second=0)
+    df = _prepare(df_operations)
+    if "Дата операции" not in df.columns or "Сумма платежа" not in df.columns:
+        raise ValueError("В данных должны присутствовать дата и сумма операции")
+    start = dt.replace(day=1, hour=0, minute=0, second=0)
+    filtered = df[(df["Дата операции"] >= start) & (df["Дата операции"] <= dt) & (df["Статус"] == "OK")].copy()
 
-    # Фильтрация данных: с начала месяца по указанную дату
-    df_filtered = df_operations[
-        (df_operations["Дата операции"] >= start_date) &
-        (df_operations["Дата операции"] <= dt) &
-        (df_operations["Статус"] == "OK")
-        ]
+    cards = []
+    if "Номер карты" in filtered.columns:
+        expenses = filtered[filtered["Сумма платежа"] < 0]
+        for card, total in expenses.groupby("Номер карты")["Сумма платежа"].sum().abs().items():
+            if pd.notna(card) and str(card).strip():
+                cards.append({"last_digits": str(card).replace("*", "")[-4:], "total_spent": round(float(total), 2), "cashback": round(float(total) * 0.01, 2)})
+    if not cards:
+        cards = [{"last_digits": "0000", "total_spent": 0.0, "cashback": 0.0}]
 
-    # 1. Приветствие
-    greeting = get_greeting(dt)
-
-    # 2. Данные по картам
-    cards_list = []
-    if not df_filtered.empty and "Номер карты" in df_filtered.columns:
-        # Отбираем только расходы (отрицательные суммы или где Кэшбэк/Категория указывает на траты)
-        df_expenses = df_filtered[df_filtered["Сумма платежа"] < 0]
-        grouped = df_expenses.groupby("Номер карты")["Сумма платежа"].sum().abs()
-
-        for card, total_spent in grouped.items():
-            if pd.isna(card) or str(card).strip() == "":
-                continue
-            cards_list.append({
-                "last_digits": str(card).replace("*", "")[-4:],
-                "total_spent": round(float(total_spent), 2),
-                "cashback": round(float(total_spent) * 0.01, 2)  # 1 рубль на каждые 100 рублей
-            })
-
-    if not cards_list:  # Если трат не было, добавляем пустую структуру по критериям
-        cards_list.append({"last_digits": "0000", "total_spent": 0.0, "cashback": 0.0})
-
-    # 3. Топ-5 транзакций
+    top = filtered.assign(_abs=filtered["Сумма платежа"].abs()).nlargest(5, "_abs")
     top_transactions = []
-    # Сортируем по модулю суммы платежа (убывание трат)
-    df_top = df_filtered.reindex(df_filtered["Сумма платежа"].abs().sort_values(ascending=False).index).head(5)
-
-    for _, row in df_top.iterrows():
+    for _, row in top.iterrows():
+        date_value = row["Дата операции"]
         top_transactions.append({
-            "date": row["Дата операции"].strftime("%d.%m.%Y"),
+            "date": date_value.strftime("%d.%m.%Y"),
             "amount": round(float(row["Сумма платежа"]), 2),
-            "category": str(row["Категория"]),
-            "description": str(row["Описание"])
+            "category": str(row.get("Категория", "Без категории")),
+            "description": str(row.get("Описание", "")),
         })
 
-    # 4. Валюты и акции
     settings = load_user_settings()
-    currency_rates = get_currency_rates(settings.get("user_currencies", []))
-    stock_prices = get_stock_prices(settings.get("user_stocks", []))
-
     response = {
-        "greeting": greeting,
-        "cards": cards_list,
+        "greeting": get_greeting(dt),
+        "cards": cards,
         "top_transactions": top_transactions,
-        "currency_rates": currency_rates,
-        "stock_prices": stock_prices
+        "currency_rates": get_currency_rates(settings.get("user_currencies", [])),
+        "stock_prices": get_stock_prices(settings.get("user_stocks", [])),
     }
     return json.dumps(response, ensure_ascii=False, indent=4)
 
 
 def events_page(date_str: str, df_operations: pd.DataFrame, range_type: str = "M") -> str:
-    """Генерирует JSON-ответ для страницы «События»."""
+    """Генерирует JSON с расходами и поступлениями за выбранный период."""
     dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+    df = _prepare(df_operations)
+    if df.empty:
+        filtered = df.copy()
+        start = dt
+    else:
+        if range_type == "W":
+            start = dt - pd.Timedelta(days=7)
+        elif range_type == "Y":
+            start = dt.replace(month=1, day=1, hour=0, minute=0, second=0)
+        elif range_type == "ALL":
+            start = df["Дата операции"].min()
+        else:
+            start = dt.replace(day=1, hour=0, minute=0, second=0)
+        filtered = df[(df["Дата операции"] >= start) & (df["Дата операции"] <= dt) & (df["Статус"] == "OK")].copy()
 
-    # Определение диапазона дат
-    if range_type == "W":
-        start_date = dt - pd.Timedelta(days=7)
-    elif range_type == "Y":
-        start_date = dt.replace(month=1, day=1, hour=0, minute=0, second=0)
-    elif range_type == "ALL":
-        start_date = df_operations["Дата операции"].min()
-    else:  # По умолчанию 'M'
-        start_date = dt.replace(day=1, hour=0, minute=0, second=0)
+    amount = filtered["Сумма платежа"] if "Сумма платежа" in filtered else pd.Series(dtype=float)
+    category = filtered["Категория"] if "Категория" in filtered else pd.Series(dtype=str)
+    expenses = filtered[amount < 0].copy()
+    income = filtered[amount > 0].copy()
+    if not expenses.empty:
+        expenses["Сумма платежа"] = expenses["Сумма платежа"].abs()
+    transfer_categories = ["Наличные", "Переводы"]
+    transfer_rows = expenses[expenses["Категория"].isin(transfer_categories)]
+    main_rows = expenses[~expenses["Категория"].isin(transfer_categories)]
 
-    df_filtered = df_operations[
-        (df_operations["Дата операции"] >= start_date) &
-        (df_operations["Дата операции"] <= dt) &
-        (df_operations["Статус"] == "OK")
-        ]
+    def grouped(frame: pd.DataFrame) -> list:
+        if frame.empty:
+            return []
+        values = frame.groupby("Категория")["Сумма платежа"].sum().sort_values(ascending=False)
+        return [{"category": str(name), "amount": int(round(value))} for name, value in values.items()]
 
-    # Разделение на Расходы (<0) и Поступления (>0)
-    df_exp = df_filtered[df_filtered["Сумма платежа"] < 0].copy()
-    df_exp["Сумма платежа"] = df_exp["Сумма платежа"].abs()
-    df_inc = df_filtered[df_filtered["Сумма платежа"] > 0]
-
-    # --- РАСХОДЫ ---
-    total_exp = int(df_exp["Сумма платежа"].sum())
-
-    # Выделяем Наличные и Переводы
-    transfers_categories = ["Наличные", "Переводы"]
-    df_transfers = df_exp[df_exp["Категория"].isin(transfers_categories)]
-    df_main_exp = df_exp[~df_exp["Категория"].isin(transfers_categories)]
-
-    # Группировка основных расходов (Топ-7)
-    exp_grouped = df_main_exp.groupby("Категория")["Сумма платежа"].sum().sort_values(ascending=False)
-    main_expenses = []
-    top_7 = exp_grouped.head(7)
-    other_sum = exp_grouped.iloc[7:].sum()
-
-    for cat, val in top_7.items():
-        main_expenses.append({"category": cat, "amount": int(round(val))})
-    if other_sum > 0:
-        main_expenses.append({"category": "Остальное", "amount": int(round(other_sum))})
-
-    # Группировка переводов и наличных
-    transfers_grouped = df_transfers.groupby("Категория")["Сумма платежа"].sum().sort_values(ascending=False)
-    transfers_list = [{"category": cat, "amount": int(round(val))} for cat, val in transfers_grouped.items()]
-
-    # --- ПОСТУПЛЕНИЯ ---
-    total_inc = int(df_inc["Сумма платежа"].sum())
-    inc_grouped = df_inc.groupby("Категория")["Сумма платежа"].sum().sort_values(ascending=False)
-    main_income = [{"category": cat, "amount": int(round(val))} for cat, val in inc_grouped.items()]
-
+    main_groups = grouped(main_rows)
+    if len(main_groups) > 7:
+        rest = sum(item["amount"] for item in main_groups[7:])
+        main_groups = main_groups[:7] + ([{"category": "Остальное", "amount": rest}] if rest else [])
     settings = load_user_settings()
-
-    response = {
-        "expenses": {
-            "total_amount": total_exp,
-            "main": main_expenses,
-            "transfers_and_cash": transfers_list
-        },
-        "income": {
-            "total_amount": total_inc,
-            "main": main_income
-        },
+    result = {
+        "expenses": {"total_amount": int(round(expenses["Сумма платежа"].sum())) if not expenses.empty else 0,
+                     "main": main_groups, "transfers_and_cash": grouped(transfer_rows)},
+        "income": {"total_amount": int(round(income["Сумма платежа"].sum())) if not income.empty else 0,
+                   "main": grouped(income)},
         "currency_rates": get_currency_rates(settings.get("user_currencies", [])),
-        "stock_prices": get_stock_prices(settings.get("user_stocks", []))
+        "stock_prices": get_stock_prices(settings.get("user_stocks", [])),
     }
-    return json.dumps(response, ensure_ascii=False, indent=4)
+    return json.dumps(result, ensure_ascii=False, indent=4)

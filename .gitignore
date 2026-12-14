@@ -1,6 +1,11 @@
-﻿__pycache__/
+__pycache__/
+*.py[cod]
+.venv/
 .env
-.coverage
 .pytest_cache/
-
+.coverage
+htmlcov/
 .idea/
+.vscode/
+reports/*.xlsx
+logs/*.log

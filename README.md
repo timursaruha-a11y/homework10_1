@@ -1,50 +1,107 @@
-# \# Проект Банковских Операций (homework10\_1-)
+# Анализ банковских транзакций
 
-# 
+Учебное Python-приложение для чтения банковских операций из JSON, CSV и Excel,
+фильтрации и поиска транзакций, формирования JSON для веб-страниц и Excel-отчётов.
 
-# \## Описание
+## Реализованные категории курсовой
 
-# Данный проект предназначен для фильтрации и сортировки банковских операций пользователей. 
+### Веб-страницы (`src/views.py`)
+- `main_page(date_str, df_operations)` — приветствие, операции за месяц, расходы по картам,
+  топ-5 операций, курсы валют и котировки (если источник настроен).
+- `events_page(date_str, df_operations, range_type="M")` — расходы и поступления за период.
 
-# Включает в себя функции маскирования карт/счетов и модули для обработки списков транзакций.
+### Сервисы (`src/services.py`)
+- `simple_search(query, transactions)` — поиск по описанию и категории.
+- `cash_back_categories(data, year, month)` — группировка начисленного кешбэка.
+- `investment_bank(month, transactions, limit)` — расчёт округления расходов.
+- `phone_number_search(transactions)` — поиск телефонных номеров в описании.
+- `person_transfers_search(transactions)` — поиск операций с описанием перевода.
 
-# 
+### Отчёты (`src/reports.py`)
+- `spending_by_category(transactions, category=None)` — расходы по категориям.
+- `spending_by_weekday(transactions)` — расходы по дням недели.
+- `spending_by_workday(transactions)` — расходы в рабочие и выходные дни.
+- `save_report_to_excel(report, file_path)` — сохранение отчёта в XLSX.
 
-# \## Установка
+Дополнительно сохранены учебные модули маскирования, декораторов, генераторов и обработки.
 
-# 1\. Клонируйте репозиторий.
+## Установка
 
-# 2\. Установите зависимости с помощью Poetry:
+Требуется Python 3.11 или новее.
 
-# &#x20;  ```bash
+### Через pip
 
-# &#x20;  poetry install
+```bash
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+# macOS/Linux:
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-# &#x20;  ```
+### Через Poetry
 
-# 
+```bash
+poetry install
+```
 
-# \## Использование модулей
+## Данные
 
-# \### Модуль processing
+В каталоге `data/` лежат демонстрационные файлы:
+- `operations.json`;
+- `transactions.csv`;
+- `transactions_excel.xlsx`.
 
-# Предоставляет функции для обработки списков транзакций:
+Для запуска консольного приложения используется меню выбора источника:
 
-# \- `filter\_by\_state(data, state)`: Фильтрует транзакции по статусу (например, 'EXECUTED', 'CANCELED').
+```bash
+python main.py
+```
 
-# \- `sort\_by\_date(data, reverse)`: Сортирует транзакции по дате.
+При запуске из корня проекта выберите `1` (JSON), `2` (CSV) или `3` (Excel).
 
-### Модуль generators
-Предоставляет инструменты для эффективной обработки больших массивов данных:
-- `filter_by_currency(transactions, currency)`: Итератор, фильтрующий транзакции по коду валюты (USD, RUB и т.д.).
-- `transaction_descriptions(transactions)`: Итератор, возвращающий текстовое описание для каждой транзакции.
-- `card_number_generator(start, end)`: Генератор номеров карт в формате `XXXX XXXX XXXX XXXX` для заданного диапазона чисел.
+## Использование веб-страниц и отчётов
 
-### Модуль decorators
-Содержит декораторы для расширения функционала других модулей:
-- `@log(filename=None)`: Декоратор автоматического логирования работы функций. Умеет отслеживать успешные запуски и возникающие исключения вместе с переданными аргументами. Логирует в файл или в консоль.
+```python
+import json
+import pandas as pd
+from src.views import main_page, events_page
+from src.reports import spending_by_category, save_report_to_excel
 
+operations = pd.read_excel("data/transactions_excel.xlsx")
+print(json.loads(main_page("2023-09-30 23:59:59", operations)))
+print(json.loads(events_page("2023-09-30 23:59:59", operations, "M")))
 
+report = spending_by_category(operations.to_dict(orient="records"))
+save_report_to_excel(report)
+```
 
+`normalize_transactions_df` поддерживает как англоязычные поля демонстрационного набора
+(`date`, `state`, `amount`, `description`), так и русскоязычные поля банковской выгрузки
+(`Дата операции`, `Статус`, `Сумма платежа`, `Категория`, `Описание`). Исходные суммы
+не меняются. Если файл содержит только неотрицательное поле `amount` без категории,
+отличить поступления от расходов и восстановить настоящую категорию невозможно;
+в этом случае отчёт использует описание как тип операции. Для точного отчёта о расходах
+используйте банковскую выгрузку с отдельной категорией и знаковыми суммами.
 
+Курсы валют загружаются из внешнего источника. Если сеть недоступна, список будет пустым.
+Для конвертации из USD/EUR в RUB через apilayer укажите `API_KEY` в `.env`.
+Фиктивные курсы и котировки не подставляются.
 
+## Тестирование
+
+```bash
+pytest -q
+```
+
+## Структура
+
+```text
+src/       бизнес-логика и обработка данных
+data/      демонстрационные данные
+reports/   создаваемые Excel-отчёты
+logs/      журналы работы модулей
+test/      автоматические тесты
+main.py    консольный запуск
+```
