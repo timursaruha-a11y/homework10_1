@@ -18,42 +18,22 @@ file_handler = logging.FileHandler(log_file, mode="w", encoding="utf-8")
 # Формат: метка времени, название модуля, уровень серьезности, сообщение
 formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 file_handler.setFormatter(formatter)
-
 logger.addHandler(file_handler)
 
 
-def get_mask_card_number(number_card: Union[int, str]) -> str:
-    """Функция получает на входе номер карты,
-    возвращает строковое значение где цифры разбиты в группы по 4 и все
-    кроме первых 6-ти и последних 4-х цифрах карыты заменены на *"""
-    logger.info(f"Начало маскирования номера карты: {number_card}")
-
-    mask_card = []
-    number_card = str(number_card)
-    number_card_asterix = ""
-    for number in number_card:
-        if (
-            len(number_card_asterix) < 6
-            or len(number_card_asterix) > len(number_card) - 5
-        ):
-            number_card_asterix += number
-        else:
-            number_card_asterix += "*"
-    start_index_of_interval = 0
-    for index in range(0, len(number_card_asterix) + 1, 4):
-        mask_card.append(number_card_asterix[start_index_of_interval:index])
-        start_index_of_interval = index
-
-    result = " ".join(mask_card)
+def get_mask_card_number(card_number: Union[int, str]) -> str:
+    """Функция маскировки номера банковской карты"""
+    logger.info(f"Начало маскирования номера карты: {card_number}")
+    str_card = str(card_number).replace(" ", "")
+    masked = f"{str_card[:6]}{'*' * 6}{str_card[-4:]}"
+    result = " ".join(masked[i : i + 4] for i in range(0, len(masked), 4))
     logger.info("Номер карты успешно замаскирован")
     return result
 
 
 def get_mask_account(accaut_number: Union[int, str]) -> str:
-    """Функция получает на входе номер счета и
-    возвращает ** и последние 4 цифры счета *"""
+    """Функция получает на входе номер счета и возвращает ** и последние 4 цифры счета *"""
     logger.info(f"Начало маскирования номера счета: {accaut_number}")
-
     result = "**" + str(accaut_number)[-4:]
     logger.info("Номер счета успешно замаскирован")
     return result
